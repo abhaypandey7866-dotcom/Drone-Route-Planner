@@ -1,0 +1,445 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SkyRoute GCS v2.0 — Advanced Drone Mission Planner & Simulator</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="{% static 'planner/style.css' %}">
+</head>
+<body>
+<div class="app">
+
+  <!-- Top Command Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M12 2L19 21l-7-4-7 4 7-19z"/>
+        </svg>
+      </div>
+      <div>
+        <b>SkyRoute <span class="badge-ver">GCS v2.0</span></b>
+        <small>Software Drone Route Planner & Flight Simulator</small>
+      </div>
+    </div>
+
+    <div class="top-controls">
+      <select id="preset-select" class="top-select" title="Load a quick demonstration mission">
+        <option value="">Demo Presets...</option>
+        <option value="airport_bypass">1. Biju Patnaik Airport Bypass</option>
+        <option value="patia_survey">2. Patia IT Corridor Survey</option>
+        <option value="multi_corridor">3. Multi-Stop Bhubaneswar Delivery</option>
+        <option value="long_range">4. Long-Range Nandankanan Run</option>
+      </select>
+      <button id="btn-compare" class="top-btn" title="Compare all drones for this route">Compare Fleet</button>
+      <button id="btn-logs" class="top-btn" title="View flight history & analytics">Mission Logs</button>
+      <button id="btn-export" class="top-btn" title="Export route (.waypoints, GeoJSON, CSV)">Export</button>
+      <button id="btn-theme" class="top-btn icon-only" title="Toggle Dark / Light theme">&#9788;</button>
+    </div>
+
+    <div class="chips">
+      <span class="chip" id="chip-drone">Drone: -</span>
+      <span class="chip" id="chip-wind">Wind: -</span>
+      <span class="chip" id="chip-status">Idle</span>
+    </div>
+  </header>
+
+  <div class="body">
+    <!-- Left Ground Control Sidebar -->
+    <aside class="sidebar">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="plan">Mission</button>
+        <button class="tab" data-tab="telemetry">Telemetry & 3D</button>
+        <button class="tab" data-tab="zones">Zones & Legs</button>
+      </nav>
+
+      <!-- TAB 1: MISSION PLAN -->
+      <div class="tab-panel active" id="tab-plan">
+
+        <!-- Search & Locations -->
+        <section class="card">
+          <div class="card-head">
+            <h3>Route Locations (From &rarr; To)</h3>
+            <label class="mini-toggle" title="Automatically calculate route & battery when locations change">
+              <input type="checkbox" id="auto-plan" checked> Auto-plan
+            </label>
+          </div>
+
+          <!-- Search box -->
+          <div class="search-wrap">
+            <input type="text" id="place-search" placeholder="Find destination (e.g. KIIT, Railway Station)..." autocomplete="off">
+            <select id="search-target" title="Apply searched place to">
+              <option value="end">To</option>
+              <option value="start">From</option>
+              <option value="via">Stop</option>
+            </select>
+            <button id="btn-find-place" class="chip-btn find-btn" title="Find location and plan route">Find</button>
+          </div>
+          <div id="search-results" class="search-results" hidden></div>
+
+          <!-- From / To boxes -->
+          <div class="loc-box start">
+            <div class="loc-meta">
+              <span class="loc-tag"><i class="dot green"></i>FROM (Launch)</span>
+              <div class="loc-actions">
+                <button class="link-btn gps-btn" id="btn-live-gps" title="Use your current browser GPS location">Use Live GPS</button>
+                <button class="link-btn" id="pick-start-btn">Pick on map</button>
+              </div>
+            </div>
+            <div class="loc-name" id="start-name">Not selected</div>
+            <div class="loc-coords" id="start-text">-</div>
+          </div>
+
+          <div class="swap-row">
+            <button id="btn-swap" class="chip-btn" title="Swap launch and destination">&#8645; Swap</button>
+            <button id="btn-add-via" class="chip-btn" title="Click map to insert an intermediate stop">+ Add Stop</button>
+          </div>
+
+          <div id="via-list" class="via-list"></div>
+
+          <div class="loc-box end">
+            <div class="loc-meta">
+              <span class="loc-tag"><i class="dot blue"></i>TO (Destination)</span>
+              <button class="link-btn" id="pick-end-btn">Pick on map</button>
+            </div>
+            <div class="loc-name" id="end-name">Not selected</div>
+            <div class="loc-coords" id="end-text">-</div>
+          </div>
+        </section>
+
+        <!-- Primary Route & Battery Summary Hero -->
+        <section class="card summary-card" id="summary-card">
+          <h3>Route & Battery Summary</h3>
+          <p class="note" id="report-empty">Select two locations on the map (or drag pins) to calculate distance & battery usage.</p>
+          <div id="report-body" hidden>
+            <div id="verdict" class="verdict"></div>
+            <div id="warnings-box" class="warnings-box" hidden></div>
+
+            <div class="hero-metrics">
+              <div class="hero-metric">
+                <small>Route Distance</small>
+                <b id="st-dist">-</b>
+                <span id="st-detour-sub">-</span>
+              </div>
+              <div class="hero-metric">
+                <small>Battery Needed</small>
+                <b id="st-battery">-</b>
+                <span id="st-wh-sub">-</span>
+              </div>
+              <div class="hero-metric">
+                <small>Remaining</small>
+                <b id="st-rem">-</b>
+                <span id="st-roundtrip-sub">-</span>
+              </div>
+              <div class="hero-metric">
+                <small>Flight Time</small>
+                <b id="st-time">-</b>
+                <span id="st-range-sub">-</span>
+              </div>
+            </div>
+
+            <div class="stats-mini">
+              <div><small>Straight line</small><b id="st-straight">-</b></div>
+              <div><small>Avg Power</small><b id="st-power">-</b></div>
+              <div><small>Waypoints</small><b id="st-wps">-</b></div>
+              <div><small>A* Grid</small><b id="st-grid">-</b></div>
+            </div>
+
+            <div class="landing" id="landing"></div>
+          </div>
+        </section>
+
+        <!-- Drone & Flight Physics -->
+        <section class="card">
+          <h3>Aircraft & Flight Physics</h3>
+          <label class="field">Drone Platform
+            <select id="drone"></select>
+          </label>
+          <div class="drone-specs" id="drone-specs"></div>
+
+          <div class="slider-row">
+            <label>Cruise Altitude (AGL): <b id="lbl-alt">60 m</b></label>
+            <input type="range" id="inp-alt" min="20" max="150" step="5" value="60">
+          </div>
+          <div class="slider-row">
+            <label>Payload Weight: <b id="lbl-payload">0.0 kg</b></label>
+            <input type="range" id="inp-payload" min="0" max="6" step="0.5" value="0">
+          </div>
+
+          <div class="field-label">Flight Mode</div>
+          <div class="seg-group" id="speed-mode-group">
+            <button class="seg" data-mode="eco">Eco</button>
+            <button class="seg active" data-mode="normal">Normal</button>
+            <button class="seg" data-mode="sport">Sport</button>
+          </div>
+        </section>
+
+        <!-- Weather & Wind Simulator -->
+        <section class="card">
+          <div class="card-head">
+            <h3>Wind & Weather</h3>
+            <label class="mini-toggle">
+              <input type="checkbox" id="wind-sim-toggle"> Custom Wind
+            </label>
+          </div>
+          <div class="wind-row">
+            <div class="wind-compass" id="wind-compass" title="Wind direction">
+              <svg viewBox="0 0 64 64" width="58" height="58">
+                <circle cx="32" cy="32" r="28" fill="none" stroke="currentColor" stroke-opacity="0.25" stroke-width="2"/>
+                <text x="32" y="11" text-anchor="middle" font-size="8" fill="currentColor" opacity="0.6">N</text>
+                <text x="55" y="35" text-anchor="middle" font-size="8" fill="currentColor" opacity="0.6">E</text>
+                <text x="32" y="59" text-anchor="middle" font-size="8" fill="currentColor" opacity="0.6">S</text>
+                <text x="9" y="35" text-anchor="middle" font-size="8" fill="currentColor" opacity="0.6">W</text>
+                <g id="wind-arrow" transform="rotate(270 32 32)">
+                  <line x1="32" y1="50" x2="32" y2="16" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
+                  <polygon points="32,12 27,22 37,22" fill="#38bdf8"/>
+                </g>
+              </svg>
+            </div>
+            <div class="wind-info">
+              <b id="st-wind">-</b>
+              <small id="st-wind-src">Live Open-Meteo</small>
+              <small id="st-wind-extra">-</small>
+            </div>
+          </div>
+
+          <div id="wind-sim-controls" hidden>
+            <div class="slider-row">
+              <label>Wind Speed: <b id="lbl-wind-spd">25 km/h</b></label>
+              <input type="range" id="inp-wind-spd" min="0" max="65" step="1" value="25">
+            </div>
+            <div class="slider-row">
+              <label>Wind From: <b id="lbl-wind-deg">270&deg; (W)</b></label>
+              <input type="range" id="inp-wind-deg" min="0" max="355" step="5" value="270">
+            </div>
+          </div>
+        </section>
+
+        <!-- Action Controls -->
+        <section class="card actions-card">
+          <button id="btn-plan" class="btn primary">Plan Safe Route (A*)</button>
+          <div class="btn-row">
+            <button id="btn-fly" class="btn success">Start Simulation</button>
+            <button id="btn-pause" class="btn ghost" disabled>Pause</button>
+          </div>
+          <div class="btn-row">
+            <button id="btn-rtl" class="btn danger">RTL - Return Home</button>
+            <button id="btn-clear" class="btn ghost">Clear All</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 2: LIVE TELEMETRY & 3D PROFILE -->
+      <div class="tab-panel" id="tab-telemetry">
+        <section class="card">
+          <div class="card-head">
+            <h3>Simulated Flight HUD</h3>
+            <select id="sim-speed" class="mini-select" title="Simulation playback speed">
+              <option value="15">15x</option>
+              <option value="30">30x</option>
+              <option value="60" selected>60x</option>
+              <option value="120">120x</option>
+            </select>
+          </div>
+
+          <div class="hud-top">
+            <div class="compass-hud">
+              <svg viewBox="0 0 80 80" width="76" height="76">
+                <circle cx="40" cy="40" r="35" fill="none" stroke="currentColor" stroke-opacity="0.2" stroke-width="2"/>
+                <circle cx="40" cy="40" r="26" fill="none" stroke="#38bdf8" stroke-opacity="0.25" stroke-dasharray="3 3"/>
+                <text x="40" y="13" text-anchor="middle" font-size="8" fill="currentColor" opacity="0.6">N</text>
+                <g id="hud-heading-arrow" transform="rotate(0 40 40)">
+                  <polygon points="40,15 34,42 40,36 46,42" fill="#38bdf8"/>
+                </g>
+              </svg>
+              <small id="tm-hdg">HDG 0&deg;</small>
+            </div>
+            <div class="hud-metrics">
+              <div class="tile"><small>Status</small><b id="tm-status">Idle</b></div>
+              <div class="tile"><small>Altitude AGL</small><b id="tm-alt">-</b></div>
+              <div class="tile"><small>Ground Speed</small><b id="tm-speed">-</b></div>
+              <div class="tile"><small>Power / Volt</small><b id="tm-power">-</b></div>
+            </div>
+          </div>
+
+          <div class="progress"><div id="progress-fill"></div></div>
+          <div class="tiles">
+            <div class="tile"><small>Distance Flown</small><b id="tm-dist">-</b></div>
+            <div class="tile"><small>Time Left (ETA)</small><b id="tm-eta">-</b></div>
+            <div class="tile"><small>Obstacles Avoided</small><b id="tm-obst">0</b></div>
+            <div class="tile"><small>Active Waypoint</small><b id="tm-wp">-</b></div>
+          </div>
+
+          <div class="battery-label"><span>Live Battery State</span><span id="battery-text">-</span></div>
+          <div class="bar"><div class="fill ok" id="battery-fill" style="width:100%"></div></div>
+
+          <label class="toggle"><input type="checkbox" id="obstacles" checked> Simulate dynamic obstacles</label>
+          <label class="toggle"><input type="checkbox" id="auto-rtl" checked> Auto-RTL if battery hits reserve</label>
+        </section>
+
+        <!-- Terrain & Altitude SVG Chart -->
+        <section class="card">
+          <div class="card-head">
+            <h3>Elevation & Battery Profile</h3>
+            <small id="elev-src" class="muted">-</small>
+          </div>
+          <div id="elev-chart" class="elev-chart">
+            <p class="note">Plan a route to render the terrain clearance &amp; battery drain curve.</p>
+          </div>
+        </section>
+
+        <!-- Mission Event Log -->
+        <section class="card">
+          <div class="card-head">
+            <h3>Live Mission Event Log</h3>
+            <button id="btn-clear-events" class="link-btn">Clear</button>
+          </div>
+          <div id="event-log" class="event-log">
+            <div class="ev muted">System ready. Select locations to begin.</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 3: NO-FLY ZONES, LANDINGS & LEGS -->
+      <div class="tab-panel" id="tab-zones">
+        <section class="card">
+          <div class="card-head">
+            <h3>No-Fly Zone Geofences</h3>
+            <button id="btn-add-nfz-panel" class="link-btn">+ Place on map</button>
+          </div>
+          <div class="nfz-builder" id="nfz-builder" hidden>
+            <input type="text" id="nfz-name" placeholder="Zone name (e.g. Stadium Event)">
+            <div class="slider-row">
+              <label>Radius: <b id="lbl-nfz-rad">500 m</b></label>
+              <input type="range" id="inp-nfz-rad" min="150" max="3000" step="50" value="500">
+            </div>
+            <p class="note">Now click anywhere on the map to place this No-Fly Zone.</p>
+          </div>
+          <div id="zones-list" class="zones-list"></div>
+        </section>
+
+        <section class="card">
+          <h3>Nearest Emergency Landing Pads</h3>
+          <div id="landings-list" class="landings-list">
+            <p class="note">Plan a route to rank nearest emergency landing zones.</p>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>Leg-by-Leg Flight Breakdown</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Leg</th><th>Dist</th><th>Brg</th><th>Wind</th><th>Gnd</th><th>Wh</th><th>Bat%</th>
+                </tr>
+              </thead>
+              <tbody id="legs-body"></tbody>
+            </table>
+          </div>
+          <p class="note">Negative wind = tailwind (helps speed &amp; saves battery).</p>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Main Map Area -->
+    <main class="map-wrap">
+      <div id="map"></div>
+
+      <!-- Floating Top Toolbar -->
+      <div class="map-toolbar">
+        <button id="btn-toolbar-gps" title="Set launch to your current live location">Live GPS</button>
+        <button id="btn-set-start">Set Launch</button>
+        <button id="btn-set-end">Set Destination</button>
+        <button id="btn-set-via">Add Stop</button>
+        <button id="btn-set-nfz">Add NFZ</button>
+        <button id="btn-measure">Measure</button>
+      </div>
+
+      <!-- Map Layer Switcher -->
+      <div class="layer-switcher" title="Switch map base layer">
+        <button class="layer-btn active" data-layer="dark">Dark</button>
+        <button class="layer-btn" data-layer="street">Street</button>
+        <button class="layer-btn" data-layer="sat">Satellite</button>
+      </div>
+
+      <div class="map-hint" id="mode-hint"></div>
+
+      <!-- Floating From -> To Quick HUD Overlay -->
+      <div class="map-route-pill" id="map-route-pill" hidden>
+        <div class="pill-route">
+          <span class="pill-from" id="pill-from">-</span>
+          <span class="pill-arrow">&rarr;</span>
+          <span class="pill-to" id="pill-to">-</span>
+        </div>
+        <div class="pill-metrics">
+          <span>Dist: <b id="pill-dist">-</b></span>
+          <span>Battery: <b id="pill-bat">-</b></span>
+          <span>Time: <b id="pill-time">-</b></span>
+        </div>
+      </div>
+
+      <div class="legend">
+        <div><i class="dot" style="background:#ef4444"></i>No-fly zone</div>
+        <div><i class="dot" style="background:#22c55e"></i>Launch (From)</div>
+        <div><i class="dot" style="background:#3b82f6"></i>Destination (To)</div>
+        <div><i class="dot" style="background:#a855f7"></i>Intermediate Stop</div>
+        <div><i class="dot" style="background:#0ea5e9"></i>Planned Route</div>
+        <div><i class="dot" style="background:#f97316"></i>RTL / Drone</div>
+        <div><i class="dot" style="background:#10b981"></i>Emergency Pad</div>
+      </div>
+
+      <div id="toast" class="toast"></div>
+    </main>
+  </div>
+</div>
+
+<!-- Fleet Comparison Modal -->
+<div class="modal-backdrop" id="modal-compare" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2>Multi-Drone Fleet Comparison</h2>
+      <button class="modal-close" data-close="modal-compare">&times;</button>
+    </div>
+    <p class="note" id="compare-subtitle">Evaluating current route across all available drones...</p>
+    <div id="compare-body" class="modal-body"></div>
+  </div>
+</div>
+
+<!-- Mission History & Analytics Modal -->
+<div class="modal-backdrop" id="modal-logs" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2>Mission History & Analytics</h2>
+      <div class="modal-actions">
+        <button id="btn-clear-db-logs" class="chip-btn danger-text">Clear History</button>
+        <button class="modal-close" data-close="modal-logs">&times;</button>
+      </div>
+    </div>
+    <div id="logs-summary" class="logs-summary"></div>
+    <div id="logs-body" class="modal-body"></div>
+  </div>
+</div>
+
+<!-- Export Mission Modal -->
+<div class="modal-backdrop" id="modal-export" hidden>
+  <div class="modal modal-sm">
+    <div class="modal-head">
+      <h2>Export Mission Plan</h2>
+      <button class="modal-close" data-close="modal-export">&times;</button>
+    </div>
+    <div class="modal-body export-grid">
+      <button id="exp-waypoints" class="btn primary">Download QGC / MAVLink (.waypoints)</button>
+      <button id="exp-geojson" class="btn ghost">Download Route GeoJSON (.geojson)</button>
+      <button id="exp-csv" class="btn ghost">Download Leg Telemetry (.csv)</button>
+      <button id="exp-print" class="btn ghost">Print Preflight Summary</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{% static 'planner/app.js' %}"></script>
+</body>
+</html>
